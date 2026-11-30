@@ -1,0 +1,100 @@
+rules_version = '2';
+
+// Last Man Standing — who can read and write what.
+//
+// game/main            one document: organiser, starting gameweek, list of players still in
+// players/{uid}        each player's display name
+// fixtures/gw{N}       fixtures, deadline and scores for gameweek N (organiser writes)
+// rounds/gw{N}         which players have locked in a pick for gameweek N (no teams here)
+// picks/gw{N}_{uid}    one player's sealed pick for gameweek N
+//
+// A pick can only be read by its owner until every player still in has picked or the
+// deadline passes. That includes the organiser.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function gameExists() { return exists(/databases/$(database)/documents/game/main); }
+    function game() { return get(/databases/$(database)/documents/game/main).data; }
+    function isOrganiser() { return signedIn() && gameExists() && game().organiser == me(); }
+    function fixtureExists(g) { return exists(/databases/$(database)/documents/fixtures/$(g)); }
+    function deadline(g) { return get(/databases/$(database)/documents/fixtures/$(g)).data.deadline; }
+    function deadlinePassed(g) { return request.time >= deadline(g); }
+    function startDeadline() { return deadline('gw' + string(game().startGw)); }
+    function everyoneIn(g) {
+      return exists(/databases/$(database)/documents/rounds/$(g))
+        && get(/databases/$(database)/documents/rounds/$(g)).data.submitted.keys().hasAll(game().alive);
+    }
+    function revealed(g) { return deadlinePassed(g) || everyoneIn(g); }
+    function isPlayer() { return exists(/databases/$(database)/documents/players/$(me())); }
+    function stillIn() { return me() in game().alive; }
+
+    match /game/main {
+      allow read: if true;
+      // The first signed-in person to set up the game becomes its organiser.
+      allow create: if signedIn()
+        && request.resource.data.organiser == me()
+        && request.resource.data.alive == [];
+      allow update: if isOrganiser() || (
+        // A player joining adds only themselves to the "still in" list, before the first deadline.
+        signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['alive'])
+        && request.resource.data.alive.toSet().difference(resource.data.alive.toSet()) == [me()].toSet()
+        && resource.data.alive.toSet().difference(request.resource.data.alive.toSet()).size() == 0
+        && request.time < startDeadline()
+      );
+      allow delete: if false;
+    }
+
+    match /players/{uid} {
+      allow read: if true;
+      allow create: if signedIn() && uid == me()
+        && gameExists() && request.time < startDeadline()
+        && request.resource.data.keys().hasOnly(['nick', 'joinedAt'])
+        && request.resource.data.nick is string
+        && request.resource.data.nick.size() > 0 && request.resource.data.nick.size() <= 24;
+      allow update: if signedIn() && uid == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nick'])
+        && request.resource.data.nick is string
+        && request.resource.data.nick.size() > 0 && request.resource.data.nick.size() <= 24;
+      allow delete: if isOrganiser();
+    }
+
+    match /fixtures/{g} {
+      allow read: if true;
+      allow write: if isOrganiser();
+    }
+
+    match /rounds/{g} {
+      allow read: if true;
+      // A player marks only themselves as "picked", before the deadline, while still in.
+      allow create: if signedIn() && fixtureExists(g) && !deadlinePassed(g) && isPlayer() && stillIn()
+        && request.resource.data.keys().hasOnly(['submitted'])
+        && request.resource.data.submitted.keys().hasOnly([me()]);
+      allow update: if isOrganiser() || (
+        signedIn() && !deadlinePassed(g) && isPlayer() && stillIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['submitted'])
+        && request.resource.data.submitted.diff(resource.data.submitted).affectedKeys().hasOnly([me()])
+      );
+      allow delete: if isOrganiser();
+    }
+
+    match /picks/{pickId} {
+      allow read: if signedIn() && (resource.data.uid == me() || revealed(resource.data.g));
+      // Your own pick, for an open gameweek, until picks are revealed. Then it's locked.
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'g', 'team', 'at'])
+        && request.resource.data.uid == me()
+        && pickId == request.resource.data.g + '_' + me()
+        && fixtureExists(request.resource.data.g)
+        && !revealed(request.resource.data.g)
+        && isPlayer() && stillIn()
+        && request.resource.data.team in ['ARS','AVL','BOU','BRE','BHA','CHE','COV','CRY','EVE','FUL',
+                                          'HUL','IPS','LEE','LIV','MCI','MUN','NEW','NFO','SUN','TOT'];
+      // The organiser can clear picks when starting a new game, but never read them early.
+      allow delete: if isOrganiser();
+    }
+  }
+}
