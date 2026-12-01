@@ -6,10 +6,10 @@ rules_version = '2';
 // players/{uid}        each player's display name
 // fixtures/gw{N}       fixtures, deadline and scores for gameweek N (organiser writes)
 // rounds/gw{N}         which players have locked in a pick for gameweek N (no teams here)
-// picks/gw{N}_{uid}    one player's sealed pick for gameweek N, with a copy of that gameweek's deadline
+// picks/gw{N}_{uid}    one player's sealed pick for gameweek N
 //
-// A pick can only be read by its owner until the gameweek's deadline passes. That includes
-// the organiser. Until then a player can change their pick as often as they like.
+// A pick can only be read by its owner until every player still in has picked or the
+// deadline passes. That includes the organiser.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -23,6 +23,11 @@ service cloud.firestore {
     function deadline(g) { return get(/databases/$(database)/documents/fixtures/$(g)).data.deadline; }
     function deadlinePassed(g) { return request.time >= deadline(g); }
     function startDeadline() { return deadline('gw' + string(game().startGw)); }
+    function everyoneIn(g) {
+      return exists(/databases/$(database)/documents/rounds/$(g))
+        && get(/databases/$(database)/documents/rounds/$(g)).data.submitted.keys().hasAll(game().alive);
+    }
+    function revealed(g) { return deadlinePassed(g) || everyoneIn(g); }
     function isPlayer() { return exists(/databases/$(database)/documents/players/$(me())); }
     function stillIn() { return me() in game().alive; }
 
@@ -77,16 +82,14 @@ service cloud.firestore {
     }
 
     match /picks/{pickId} {
-      // The pick's own copy of the deadline is checked first, so no lookup is needed once it has passed.
-      allow read: if signedIn() && (resource.data.uid == me() || request.time >= resource.data.dl || deadlinePassed(resource.data.g));
-      // Your own pick, for an open gameweek, any number of times until the deadline. Then it's locked.
+      allow read: if signedIn() && (resource.data.uid == me() || revealed(resource.data.g));
+      // Your own pick, for an open gameweek, until picks are revealed. Then it's locked.
       allow create, update: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid', 'g', 'team', 'at', 'dl'])
-        && request.resource.data.dl == deadline(request.resource.data.g)
+        && request.resource.data.keys().hasOnly(['uid', 'g', 'team', 'at'])
         && request.resource.data.uid == me()
         && pickId == request.resource.data.g + '_' + me()
         && fixtureExists(request.resource.data.g)
-        && !deadlinePassed(request.resource.data.g)
+        && !revealed(request.resource.data.g)
         && isPlayer() && stillIn()
         && request.resource.data.team in ['ARS','AVL','BOU','BRE','BHA','CHE','COV','CRY','EVE','FUL',
                                           'HUL','IPS','LEE','LIV','MCI','MUN','NEW','NFO','SUN','TOT'];

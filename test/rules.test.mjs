@@ -34,9 +34,7 @@ async function join(uid, nick) {
 }
 async function pick(uid, g, team) {
   const f = db(uid); const b = writeBatch(f);
-  let dl = null;
-  await env.withSecurityRulesDisabled(async c => { const s = await getDoc(doc(c.firestore(), 'fixtures/' + g)); dl = s.exists() ? s.data().deadline : null; });
-  b.set(doc(f, `picks/${g}_${uid}`), { uid, g, team, at: serverTimestamp(), dl });
+  b.set(doc(f, `picks/${g}_${uid}`), { uid, g, team, at: serverTimestamp() });
   b.set(doc(f, 'rounds/' + g), { submitted: { [uid]: true } }, { merge: true });
   return b.commit();
 }
@@ -59,25 +57,21 @@ test('players can join before the first deadline but not after', async () => {
   await assertFails(join('bob', 'Bob'));
 });
 
-test('a pick stays hidden from other players and the organiser until the deadline', async () => {
+test('a pick is hidden from other players and the organiser until everyone has picked', async () => {
   await setupGame(); await join('alice', 'Alice'); await join('bob', 'Bob');
   await assertSucceeds(pick('alice', 'gw13', 'ARS'));
   await assertSucceeds(getDoc(doc(db('alice'), 'picks/gw13_alice')));
   await assertFails(getDoc(doc(db('bob'), 'picks/gw13_alice')));
   await assertFails(getDoc(doc(db('org'), 'picks/gw13_alice')));
   await assertFails(getDoc(doc(db(null), 'picks/gw13_alice')));
-  // Everyone has picked, but picks stay hidden and can still be changed.
-  await assertSucceeds(pick('bob', 'gw13', 'CHE'));
-  await assertFails(getDoc(doc(db('bob'), 'picks/gw13_alice')));
-  await assertFails(getDoc(doc(db('alice'), 'picks/gw13_bob')));
+  // Alice can still change her mind.
   await assertSucceeds(pick('alice', 'gw13', 'LIV'));
-  await assertSucceeds(pick('alice', 'gw13', 'MCI'));
-  // Deadline passes: picks are visible to everyone and locked.
-  await env.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'fixtures/gw13'), { deadline: past() }));
+  // Bob picks: everyone is in, so picks are revealed and locked.
+  await assertSucceeds(pick('bob', 'gw13', 'CHE'));
   const seen = await assertSucceeds(getDoc(doc(db('bob'), 'picks/gw13_alice')));
-  assert.equal(seen.data().team, 'MCI');
+  assert.equal(seen.data().team, 'LIV');
   await assertSucceeds(getDoc(doc(db('org'), 'picks/gw13_bob')));
-  await assertFails(pick('alice', 'gw13', 'ARS'));
+  await assertFails(pick('alice', 'gw13', 'MCI'));
 });
 
 test('picks are revealed and locked once the deadline passes', async () => {
@@ -95,8 +89,6 @@ test('nobody can pick for someone else or mark someone else as picked', async ()
   await assertFails(setDoc(doc(f, 'picks/gw13_alice'), { uid: 'bob', g: 'gw13', team: 'ARS', at: serverTimestamp() }));
   await assertFails(setDoc(doc(f, 'rounds/gw13'), { submitted: { alice: true } }, { merge: true }));
   await assertFails(setDoc(doc(f, 'picks/gw13_bob'), { uid: 'bob', g: 'gw13', team: 'XYZ', at: serverTimestamp() }));
-  // The stored deadline must match the real one, so nobody can make their pick visible early or late.
-  await assertFails(setDoc(doc(f, 'picks/gw13_bob'), { uid: 'bob', g: 'gw13', team: 'ARS', at: serverTimestamp(), dl: past() }));
 });
 
 test('players who are out, or never joined, cannot pick', async () => {

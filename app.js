@@ -6,7 +6,7 @@ import {
   connectAuthEmulator, signInWithCredential
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, setDoc, updateDoc,
+  getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, getDoc, setDoc, updateDoc,
   writeBatch, arrayUnion, arrayRemove, serverTimestamp, Timestamp, query, where
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
@@ -69,10 +69,12 @@ const RES_LABEL = { W: "Won", D: "Drew", L: "Lost", P: "Postponed", N: "No pick"
 const sub = (uid, gw) => !!(S.rounds[gw] && S.rounds[gw].submitted && S.rounds[gw].submitted[uid]);
 const nameOf = uid => (S.players[uid] && S.players[uid].nick) || "Player";
 
-/* Picks show once the deadline passes (the same test the database applies). */
+/* Picks show once every player still in has picked, or once the deadline passes (the same test the database applies). */
 function revealedFor(gw) {
-  const dl = deadline(gw);
-  return !!dl && Date.now() >= dl.getTime();
+  const dl = deadline(gw); if (!dl) return false;
+  if (Date.now() >= dl.getTime()) return true;
+  const alive = (S.game && S.game.alive) || [];
+  return alive.length > 0 && alive.every(uid => sub(uid, gw));
 }
 /* A revealed pick: your own from your private copy, everyone else's once the database lets us read it. undefined = not known yet. */
 function pickOf(uid, gw) {
@@ -133,21 +135,11 @@ function fetchReveals() {
       const k = gid(gw) + "_" + uid;
       if (k in S.rev || fetching.has(k) || (retryAt[k] && Date.now() < retryAt[k])) continue;
       fetching.add(k);
-      readPick(k).then(team => { S.rev[k] = team; render(); })
+      getDoc(doc(db, "picks", k)).then(s => { S.rev[k] = s.exists() ? s.data().team : null; render(); })
         .catch(() => { retryAt[k] = Date.now() + 4000; setTimeout(render, 4500); })
         .finally(() => fetching.delete(k));
     }
   }
-}
-/* Revealed picks are read with a direct request rather than over the live connection, which can lag behind the deadline. */
-async function readPick(k) {
-  const tok = await auth.currentUser.getIdToken();
-  const host = emulator ? "http://127.0.0.1:8080" : "https://firestore.googleapis.com";
-  const project = configured ? firebaseConfig.projectId : "demo-lms";
-  const r = await fetch(`${host}/v1/projects/${project}/databases/(default)/documents/picks/${encodeURIComponent(k)}`, { headers: { Authorization: "Bearer " + tok } });
-  if (!r.ok) throw new Error("pick " + r.status);
-  const j = await r.json();
-  return j.fields && j.fields.team ? j.fields.team.stringValue : null;
 }
 let syncing = false;
 async function syncAlive(C) {
@@ -162,21 +154,11 @@ async function syncAlive(C) {
 /* ---------- Render ---------- */
 function route() { const h = (location.hash || "#week").slice(1); return ["week", "players", "rules", "admin"].includes(h) ? h : "week"; }
 let lastC = null;
-let deadlineTimer = null;
-function scheduleDeadlineRender() {
-  // Redraw right after the next deadline so picks show and lock on time.
-  const now = Date.now();
-  const next = Object.keys(S.fixtures).map(g => deadline(+g)).filter(d => d && d.getTime() > now).sort((a, b) => a - b)[0];
-  clearTimeout(deadlineTimer);
-  if (next && next.getTime() - now < 86400000) deadlineTimer = setTimeout(render, next.getTime() - now + 1500);
-}
 function render() {
   const C = compute(); lastC = C;
-  scheduleDeadlineRender();
   document.getElementById("nav-admin").hidden = !isOrganiser();
   document.querySelectorAll("#nav a").forEach(a => a.setAttribute("aria-current", a.getAttribute("href") === "#" + route() ? "page" : "false"));
   renderHero(C);
-  renderBand(C);
   const main = document.getElementById("main");
   if (!db) { main.innerHTML = `<div class="card"><h2>Almost ready</h2><p class="lead">This site isn't connected to its Firebase project yet. Add the project's settings to firebase-config.js, then reload.</p></div>`; return; }
   if (!S.gameLoaded || !S.loaded.fixtures || !S.loaded.players) return;
@@ -208,7 +190,7 @@ function myStatus(C) {
 
 function renderHero(C) {
   const t = document.getElementById("hero-title"), subEl = document.getElementById("hero-sub"), row = document.getElementById("hero-row"), eb = document.getElementById("hero-eyebrow");
-  if (!db || (S.gameLoaded && !S.game)) { t.textContent = "Last Man Standing"; subEl.textContent = ""; row.innerHTML = ""; eb.textContent = ""; return; }
+  if (!db || (S.gameLoaded && !S.game)) { t.textContent = "Last Man Standing"; subEl.textContent = "Pick a team each week. Win and you're through. Lose and you're out."; row.innerHTML = ""; eb.textContent = ""; return; }
   if (!S.loaded.fixtures || !S.gameLoaded) return;
   const np = Object.keys(S.players).length;
   eb.textContent = `${np} ${np === 1 ? "player" : "players"} · ${C.alive.size} still in`;
@@ -230,36 +212,25 @@ const G_ICON = `<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="tru
 const signInButton = label => `<button class="btn signin" id="sign-in" type="button">${G_ICON}${esc(label)}</button>`;
 
 function setupView() {
-  if (!me()) return `<div class="card"><h2>This game isn't set up yet</h2><p class="lead">If you're the organiser, sign in above to set it up. Everyone else, check back once it's ready.</p></div>`;
+  if (!me()) return `<div class="card"><h2>This game isn't set up yet</h2><p class="lead">If you're the organiser, sign in to set it up. Everyone else, check back once it's ready.</p><div class="row">${signInButton("Sign in with Google")}</div></div>`;
   return `<div class="card"><h2>Set up the game</h2>
     <p class="lead">You'll become the organiser. This loads the 2026/27 Premier League fixtures and opens the game for people to join. Only do this once.</p>
     <div class="row"><button class="btn" id="setup">Set up the game</button></div></div>`;
 }
 
-function bandHTML(C) {
-  if (!db || !S.authReady || !S.gameLoaded) return "";
-  const dl = S.game ? deadline(startGw()) : null;
-  if (!me()) return `<h2>Sign in to play</h2>
-    <p>Pick one Premier League team each week. Win and you're through, lose and you're out. Last one standing wins.</p>
-    ${signInButton("Sign in with Google")}`;
-  if (!S.game || S.players[me()] || !C.joinOpen) return "";
-  return `<h2>Have you paid?</h2>
-    <p>Join before ${esc(fmtShort(dl))}. The game starts in Gameweek ${startGw()}.</p>
-    <form id="join-form">
-      <label for="nick">Your name in the game</label>
-      <div class="join-row"><input type="text" id="nick" maxlength="24" placeholder="e.g. Big Dave" value="${esc(S.nick)}" required>
-      <button class="btn" type="submit" ${S.busy ? "disabled" : ""}>Join the game</button></div>
-    </form>`;
-}
-function renderBand(C) {
-  const band = document.getElementById("band"), inner = document.getElementById("band-inner");
-  const html = bandHTML(C);
-  band.hidden = !html;
-  if (inner.dataset.html !== html) {
-    const focused = document.activeElement && document.activeElement.id === "nick";
-    inner.innerHTML = html; inner.dataset.html = html;
-    if (focused) { const n = document.getElementById("nick"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }
-  }
+function joinCard(C) {
+  if (me() && S.players[me()]) return "";
+  if (!C.joinOpen) return `<div class="card"><h2>Entries are closed</h2><p class="lead">This game started in Gameweek ${startGw()}. You can still follow along.</p>${me() ? "" : `<div class="row">${signInButton("Sign in with Google")}</div>`}</div>`;
+  const dl = deadline(startGw());
+  if (!me()) return `<div class="card"><h2>Have you paid?</h2><p class="lead">Sign in with Google to join. Entries close ${esc(fmtShort(dl))}, and the game starts in Gameweek ${startGw()}.</p><div class="row">${signInButton("Sign in with Google to join")}</div></div>`;
+  return `<div class="card">
+    <h2>Have you paid?</h2>
+    <p class="lead">Join before ${esc(fmtShort(dl))}. The game starts in Gameweek ${startGw()}.</p>
+    <form class="row" id="join-form">
+      <div class="field" style="flex:1 1 220px"><label for="nick">Your name in the game</label><input type="text" id="nick" maxlength="24" placeholder="e.g. Big Dave" value="${esc(S.nick)}" required></div>
+      <button class="btn" type="submit" ${S.busy ? "disabled" : ""}>Join the game</button>
+    </form>
+  </div>`;
 }
 
 function fixturesList(gw, opts) {
@@ -298,7 +269,7 @@ function picksPanel(gw, C, live) {
   }).join("");
   return `<div class="card">
     <div class="head-row"><div><h2>${live ? `Gameweek ${gw} picks` : "Who's picked"}</h2>
-    <p class="lead">${shown ? "Picks are locked. Results update as the organiser enters scores." : `${picked} of ${contenders.length} players have picked. Everyone's team stays hidden until the deadline.`}</p></div></div>
+    <p class="lead">${shown ? (live ? "Picks are locked. Results update as the organiser enters scores." : "Everyone has picked, so picks are now visible and locked.") : `${picked} of ${contenders.length} players have picked. Picks stay hidden until everyone is in or the deadline passes.`}</p></div></div>
     <div class="plist">${rows || `<div class="empty"><b>No players yet</b>Send your mates the link so they can join.</div>`}</div>
   </div>`;
 }
@@ -306,7 +277,7 @@ function picksPanel(gw, C, live) {
 function weekView(C) {
   let h = "";
   if (C.winner) h += `<div class="card winner"><h2>${C.winner === "joint" ? "Joint winners" : esc(nameOf(C.winner)) + " is the last one standing"}</h2><p class="lead" style="color:inherit">Thanks for playing.</p></div>`;
-  if (me() && !S.players[me()] && !C.joinOpen) h += `<div class="card"><h2>Entries are closed</h2><p class="lead">This game started in Gameweek ${startGw()}. You can still follow along.</p></div>`;
+  h += joinCard(C);
   if (C.rollovers.length) h += `<div class="notice good">Everyone still in was knocked out in GW${C.rollovers.join(", GW")}, so they all stay in.</div>`;
   const player = me() && S.players[me()];
   if (C.pickGw && !C.winner) {
@@ -322,7 +293,7 @@ function weekView(C) {
     if (!player) lead = "Here are this week's fixtures.";
     else if (isOut) lead = "You're out of this game, but you can still follow the fixtures.";
     else if (revealed) lead = mine ? `Your pick is locked: ${tname(mine)}.` : "Picks are locked for this gameweek.";
-    else lead = mine ? `You've picked ${tname(mine)}. You can change it as often as you like until the deadline.` : "Tap the team you think will win. Teams you've already used are crossed out.";
+    else lead = mine ? `You've picked ${tname(mine)}. You can change it until the deadline or until everyone has picked.` : "Tap the team you think will win. Teams you've already used are crossed out.";
     const count = Object.keys(used).length + (mine && !used[mine] ? 1 : 0);
     h += `<div class="card"><div class="head-row"><div>${player ? `<div class="chips" style="margin-bottom:18px">${myStatus(C)}<span class="pill neutral">${count} of 20 teams used</span></div>` : ""}<h2>Gameweek ${gw} fixtures</h2><p class="lead">${esc(lead)}</p></div></div>
       ${fixturesList(gw, { used: player ? used : {}, sel: S.sel, pickable: canPick })}
@@ -378,7 +349,7 @@ function rulesView() {
       <li>If your team wins, you're through to the next gameweek. A draw or a defeat knocks you out.</li>
       <li>You can only use each team once. Once you've picked a team, it's crossed out for the rest of the game.</li>
       <li>Picks close ${DEADLINE_MINS} minutes before the first kick-off of the gameweek. No pick means you're out.</li>
-      <li>You can change your pick as often as you like until the deadline. Nobody can see anyone's team, not even the organiser, until then. At the deadline, picks are locked and everyone's team is shown.</li>
+      <li>Nobody can see anyone's pick, not even the organiser, until everyone still in has picked or the deadline passes. After that, picks are locked.</li>
       <li>If your team's match is postponed, you go through.</li>
       <li>If everyone still in is knocked out in the same week, they all stay in.</li>
       <li>The last player standing wins.</li>
@@ -413,7 +384,7 @@ function adminView(C) {
     <h2>Game settings</h2>
     <p class="lead">Players can join until the deadline of the starting gameweek. Move the start later if you need more time to sign people up.</p>
     ${C.joinOpen && startOpts ? `<div class="row"><div class="field"><label for="start-gw">Starting gameweek</label><select id="start-gw">${startOpts}</select></div><button class="btn ghost" id="save-start">Save starting gameweek</button></div>` : `<p class="muted">The game has started in Gameweek ${sg}. To change the start, start a new game.</p>`}
-    <div class="notice neutral">Picks are sealed. Not even you can see anyone's team until the deadline.</div>
+    <div class="notice neutral">Picks are sealed. Not even you can see them until every player still in has picked or the deadline passes.</div>
   </div>
   <div class="card">
     <h2>Start a new game</h2>
@@ -478,7 +449,7 @@ document.addEventListener("click", async e => {
     S.busy = true; render();
     try {
       const b = writeBatch(db);
-      b.set(doc(db, "picks", gid(gw) + "_" + me()), { uid: me(), g: gid(gw), team, at: serverTimestamp(), dl: fx(gw).deadline });
+      b.set(doc(db, "picks", gid(gw) + "_" + me()), { uid: me(), g: gid(gw), team, at: serverTimestamp() });
       b.set(doc(db, "rounds", gid(gw)), { submitted: { [me()]: true } }, { merge: true });
       await b.commit();
       toast(`Locked in: ${tname(team)}`);
