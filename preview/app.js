@@ -46,8 +46,18 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const tname = c => (TEAMS[c] || [c])[0];
 const crest = (c, small) => { const t = TEAMS[c] || [c, "#888", "#fff"]; return `<span class="crest" style="background:${t[1]};color:${t[2]}${small ? ";width:26px;height:26px;font-size:9px" : ""}">${esc(c)}</span>`; };
 const fmtDay = d => new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/London" }).format(d);
-const fmtTime = d => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" }).format(d);
-const fmtShort = d => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" }).format(d);
+/* UK time in a friendly 12-hour style: "7pm", "7:30pm". */
+function clock(d) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { hour: "numeric", minute: "2-digit", hourCycle: "h23", timeZone: "Europe/London" }).formatToParts(d).map(x => [x.type, x.value]));
+  const h = +p.hour, m = p.minute;
+  return `${h % 12 || 12}${m !== "00" ? ":" + m : ""}${h < 12 ? "am" : "pm"}`;
+}
+const fmtTime = d => clock(d);
+/* "Wed 2 Dec 7pm" */
+const fmtShort = d => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/London" }).formatToParts(d).map(x => [x.type, x.value]));
+  return `${p.weekday} ${p.day} ${p.month} ${clock(d)}`;
+};
 const num = v => typeof v === "number" && isFinite(v);
 const startGw = () => (S.game && S.game.startGw) || 13;
 const fx = gw => S.fixtures[gw];
@@ -281,18 +291,21 @@ function picksPanel(gw, C, live) {
   const picked = contenders.filter(uid => sub(uid, gw)).length;
   const rows = contenders.map(uid => {
     const team = shown ? pickOf(uid, gw) : null;
-    let right;
+    let right, status = "";
     if (shown && team) {
       const r = resultFor(gw, team), m = matchFor(gw, team);
       const score = m && num(m.hs) ? ` ${m.hs}–${m.as}` : "";
       right = `<span class="chip ${r === "?" ? "" : r}">${crest(team, true)}${esc(tname(team))}${live ? ` · ${RES_LABEL[r]}${score}` : ""}</span>`;
+      if (live) status = ["L", "D", "N", "X"].includes(r) ? "out" : (r === "W" || r === "P") ? "through" : "";
     } else if (sub(uid, gw)) right = shown ? `<span class="pill wait">Loading…</span>` : `<span class="pill in">Picked</span>`;
-    else right = shown ? `<span class="pill out">No pick</span>` : `<span class="pill neutral">Waiting</span>`;
-    return `<div class="prow"><div class="who">${esc(nameOf(uid))}${uid === me() ? " <small>You</small>" : ""}</div>${right}</div>`;
-  }).join("");
+    else { right = shown ? `<span class="pill out">No pick</span>` : `<span class="pill neutral">Waiting</span>`; if (live && shown && team === null) status = "out"; }
+    if (status === "out" && C.rollovers.includes(gw)) status = "through";
+    const badge = status === "out" ? `<span class="badge-out">Out</span>` : status === "through" ? `<span class="badge-through">Through</span>` : "";
+    return { status, html: `<div class="prow${status === "out" ? " knocked" : ""}"><div class="who">${badge}${esc(nameOf(uid))}${uid === me() ? " <small>You</small>" : ""}</div>${right}</div>` };
+  }).sort((a, b) => (a.status === "out") - (b.status === "out")).map(x => x.html).join("");
   return `<div class="card">
     <div class="head-row"><div><h2>${live ? `Gameweek ${gw} picks` : "Who's picked"}</h2>
-    <p class="lead">${shown ? "Picks are locked. Results update as the organiser enters scores." : `${picked} of ${contenders.length} players have picked. Everyone's team stays hidden until the deadline.`}</p></div></div>
+    <p class="lead">${shown ? "Picks are locked. Results come in automatically after each game." : `${picked} of ${contenders.length} players have picked. Everyone's team stays hidden until the deadline.`}</p></div></div>
     <div class="plist">${rows || `<div class="empty"><b>No players yet</b>Send your mates the link so they can join.</div>`}</div>
   </div>`;
 }

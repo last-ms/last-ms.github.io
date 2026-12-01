@@ -140,6 +140,13 @@ div.team { cursor: default; }
 .prow .who { flex: 1 1 140px; min-width: 0; font-weight: 700; font-size: 17px; overflow-wrap: anywhere; }
 .prow .who small { display: block; font-weight: 500; font-size: 13px; color: var(--muted); }
 .prow.out .who { color: var(--muted); }
+/* Knocked out this gameweek: tinted row, solid "Out" badge, listed last */
+.prow.knocked { background: var(--bad-bg); }
+.prow.knocked .who { color: var(--bad); }
+.badge-out, .badge-through { display: inline-block; vertical-align: 2px; margin-right: 10px; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+.badge-out { background: var(--bad); color: var(--bg); }
+.badge-through { background: var(--good-bg); color: var(--good); }
+.prow.knocked .chip { background: var(--surface); }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; background: var(--surface); }
 .chip.W, .chip.P { background: var(--good-bg); color: var(--good); }
