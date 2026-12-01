@@ -1,0 +1,7 @@
+{
+  "name": "lms-sync",
+  "private": true,
+  "type": "module",
+  "description": "Keeps the game's fixtures, deadlines and results in step with the official Premier League data",
+  "dependencies": { "firebase-admin": "12.7.0" }
+}

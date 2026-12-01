@@ -1,4 +1,4 @@
-node_modules/
-test/node_modules/
 *.log
 .firebase/
+node_modules/
+test/node_modules/

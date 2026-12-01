@@ -1,0 +1,45 @@
+name: Sync fixtures and results
+
+# Every 15 minutes: copy kick-off times, deadlines, full-time scores and postponements
+# from the official Premier League data into the game's database.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-results
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: scripts/package-lock.json
+      - name: Install
+        run: npm ci --no-audit --no-fund
+        working-directory: scripts
+      - name: Update fixtures and results
+        run: node sync-fixtures.mjs
+        working-directory: scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIXTURES_FILE: ../fixtures.json
+      - name: Save the season's fixtures to the site
+        run: |
+          if ! git diff --quiet -- fixtures.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add fixtures.json
+            git commit -m "Update fixtures from the official Premier League data"
+            git push
+          fi
