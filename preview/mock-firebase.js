@@ -1,0 +1,98 @@
+// Preview-only stand-in for Firebase: an in-memory game with made-up players.
+// Nothing here touches the real database or real Google accounts, and nothing is saved.
+
+export class Timestamp {
+  constructor(ms) { this.ms = ms; }
+  static fromMillis(ms) { return new Timestamp(ms); }
+  static now() { return new Timestamp(Date.now()); }
+  toMillis() { return this.ms; }
+}
+const SENTINEL = Symbol("sentinel");
+export const serverTimestamp = () => Timestamp.now();
+export const arrayUnion = (...v) => ({ [SENTINEL]: "union", v });
+export const arrayRemove = (...v) => ({ [SENTINEL]: "remove", v });
+
+const store = new Map();
+const listeners = new Set();
+const clone = v => (v instanceof Timestamp ? v : Array.isArray(v) ? v.map(clone) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) : v);
+
+/* ---------- Made-up game ---------- */
+const DEADLINE_MINS = 60;
+const fixturesReady = fetch("fixtures.json").then(r => r.json()).then(data => {
+  const now = Date.now();
+  let start = null;
+  for (const g of data.gameweeks) {
+    const dl = Math.min(...g.matches.map(m => Date.parse(m.ko))) - DEADLINE_MINS * 60000;
+    store.set("fixtures/gw" + g.gw, { gw: g.gw, matches: g.matches, deadline: Timestamp.fromMillis(dl) });
+    if (!start && dl > now) start = g.gw;
+  }
+  const people = { p_dave: "Big Dave", p_sarah: "Sarah", p_tom: "Tom", p_priya: "Priya" };
+  for (const [uid, nick] of Object.entries(people)) store.set("players/" + uid, { nick, joinedAt: Timestamp.now() });
+  store.set("game/main", { organiser: "p_dave", startGw: start, alive: Object.keys(people), season: data.season });
+  store.set("rounds/gw" + start, { submitted: { p_dave: true, p_sarah: true } });
+  notify();
+});
+
+/* ---------- Firestore-like API ---------- */
+export const getFirestore = () => ({});
+export const connectFirestoreEmulator = () => {};
+export const doc = (_db, ...segs) => { const path = segs.join("/"); return { kind: "doc", path, id: path.split("/").pop() }; };
+export const collection = (_db, path) => ({ kind: "col", path });
+export const where = (field, _op, value) => ({ field, value });
+export const query = (col, w) => ({ kind: "query", path: col.path, where: w });
+
+function docSnap(path) {
+  const v = store.get(path);
+  return { id: path.split("/").pop(), exists: () => v !== undefined, data: () => clone(v) };
+}
+function colSnap(ref) {
+  const docs = [...store.keys()]
+    .filter(k => k.startsWith(ref.path + "/") && k.split("/").length === ref.path.split("/").length + 1)
+    .filter(k => !ref.where || (store.get(k) || {})[ref.where.field] === ref.where.value)
+    .sort()
+    .map(docSnap);
+  return { docs, size: docs.length, empty: !docs.length };
+}
+function fire(l) { l.cb(l.ref.kind === "doc" ? docSnap(l.ref.path) : colSnap(l.ref)); }
+function notify() { for (const l of listeners) fire(l); }
+export function onSnapshot(ref, cb) {
+  const l = { ref, cb }; listeners.add(l);
+  fixturesReady.then(() => setTimeout(() => fire(l), 0));
+  return () => listeners.delete(l);
+}
+
+function apply(old, data, merge) {
+  const out = merge && old ? clone(old) : {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v && v[SENTINEL] === "union") out[k] = [...new Set([...(out[k] || []), ...v.v])];
+    else if (v && v[SENTINEL] === "remove") out[k] = (out[k] || []).filter(x => !v.v.includes(x));
+    else if (merge && v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Timestamp)) out[k] = apply(out[k], v, true);
+    else out[k] = clone(v);
+  }
+  return out;
+}
+const wait = () => new Promise(r => setTimeout(r, 250));
+export async function setDoc(ref, data, opts) { await wait(); store.set(ref.path, apply(store.get(ref.path), data, opts && opts.merge)); notify(); }
+export async function updateDoc(ref, data) { await wait(); store.set(ref.path, apply(store.get(ref.path), data, true)); notify(); }
+export function writeBatch() {
+  const ops = [];
+  return {
+    set(ref, data, opts) { ops.push(() => store.set(ref.path, apply(store.get(ref.path), data, opts && opts.merge))); },
+    update(ref, data) { ops.push(() => store.set(ref.path, apply(store.get(ref.path), data, true))); },
+    delete(ref) { ops.push(() => store.delete(ref.path)); },
+    async commit() { await wait(); ops.forEach(f => f()); notify(); }
+  };
+}
+
+/* ---------- Auth-like API ---------- */
+const auth = { currentUser: null, cbs: new Set() };
+export const getAuth = () => auth;
+export const connectAuthEmulator = () => {};
+export class GoogleAuthProvider { setCustomParameters() {} static credential() { return {}; } }
+export function onAuthStateChanged(a, cb) { a.cbs.add(cb); fixturesReady.then(() => setTimeout(() => cb(a.currentUser), 0)); return () => a.cbs.delete(cb); }
+async function setUser(u) { await wait(); auth.currentUser = u; for (const cb of auth.cbs) cb(u); }
+export const signInWithPopup = () => setUser({ uid: "p_you", displayName: "Joe Preview", email: "preview@example.com", getIdToken: async () => "" });
+export const signInWithRedirect = signInWithPopup;
+export const signInWithCredential = signInWithPopup;
+export const signOut = () => setUser(null);
+export const initializeApp = () => ({});
