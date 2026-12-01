@@ -10,6 +10,7 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, setDoc, updateDoc,
   writeBatch, arrayUnion, arrayRemove, serverTimestamp, Timestamp, query, where
 } from "./mock-firebase.js";
+import { previewReadPick } from "./mock-firebase.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const TEAMS = {
@@ -141,15 +142,7 @@ function fetchReveals() {
   }
 }
 /* Revealed picks are read with a direct request rather than over the live connection, which can lag behind the deadline. */
-async function readPick(k) {
-  const tok = await auth.currentUser.getIdToken();
-  const host = emulator ? "http://127.0.0.1:8080" : "https://firestore.googleapis.com";
-  const project = configured ? firebaseConfig.projectId : "demo-lms";
-  const r = await fetch(`${host}/v1/projects/${project}/databases/(default)/documents/picks/${encodeURIComponent(k)}`, { headers: { Authorization: "Bearer " + tok } });
-  if (!r.ok) throw new Error("pick " + r.status);
-  const j = await r.json();
-  return j.fields && j.fields.team ? j.fields.team.stringValue : null;
-}
+async function readPick(k) { return previewReadPick(k); }
 let syncing = false;
 async function syncAlive(C) {
   if (!isOrganiser() || syncing || !S.loaded.players) return;

@@ -17,6 +17,8 @@ const listeners = new Set();
 const clone = v => (v instanceof Timestamp ? v : Array.isArray(v) ? v.map(clone) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) : v);
 
 /* ---------- Made-up game ---------- */
+// ?as=new (default): signed out, game not started. ?as=in / ?as=out: you've played a week and survived / been knocked out.
+const SCENARIO = ["in", "out"].includes(new URLSearchParams(location.search).get("as")) ? new URLSearchParams(location.search).get("as") : "new";
 const DEADLINE_MINS = 60;
 const fixturesReady = fetch("fixtures.json").then(r => r.json()).then(data => {
   const now = Date.now();
@@ -28,8 +30,23 @@ const fixturesReady = fetch("fixtures.json").then(r => r.json()).then(data => {
   }
   const people = { p_dave: "Big Dave", p_sarah: "Sarah", p_tom: "Tom", p_priya: "Priya" };
   for (const [uid, nick] of Object.entries(people)) store.set("players/" + uid, { nick, joinedAt: Timestamp.now() });
-  store.set("game/main", { organiser: "p_dave", startGw: start, alive: Object.keys(people), season: data.season });
-  store.set("rounds/gw" + start, { submitted: { p_dave: true, p_sarah: true } });
+  if (SCENARIO === "new") {
+    store.set("game/main", { organiser: "p_dave", startGw: start, alive: Object.keys(people), season: data.season });
+    store.set("rounds/gw" + start, { submitted: { p_dave: true, p_sarah: true } });
+  } else {
+    // A game that started the gameweek before, with made-up results already in.
+    const prev = start - 1, f = store.get("fixtures/gw" + prev);
+    const scores = { ARS: [2, 1], BHA: [2, 2], CRY: [3, 1], EVE: [0, 2], FUL: [1, 1], IPS: [1, 1], LEE: [2, 0], MUN: [0, 1], NFO: [0, 3], SUN: [1, 0] };
+    f.matches = f.matches.map((m, i) => { const sc = scores[m.h] || [i % 3, (i + 1) % 2]; return { ...m, hs: sc[0], as: sc[1] }; });
+    const picks = { p_dave: "ARS", p_sarah: "LIV", p_tom: "MUN", p_priya: "BHA", p_you: SCENARIO === "out" ? "MUN" : "CHE" };
+    const submitted = {};
+    for (const [uid, team] of Object.entries(picks)) { store.set(`picks/gw${prev}_${uid}`, { uid, g: "gw" + prev, team }); submitted[uid] = true; }
+    store.set("players/p_you", { nick: "Joe", joinedAt: Timestamp.now() });
+    store.set("rounds/gw" + prev, { submitted });
+    store.set("rounds/gw" + start, { submitted: { p_dave: true } });
+    store.set("game/main", { organiser: "p_dave", startGw: prev, alive: SCENARIO === "out" ? ["p_dave", "p_sarah"] : ["p_dave", "p_sarah", "p_you"], season: data.season });
+    auth.currentUser = YOU;
+  }
   notify();
 });
 
@@ -85,13 +102,21 @@ export function writeBatch() {
 }
 
 /* ---------- Auth-like API ---------- */
+const YOU = { uid: "p_you", displayName: "Joe Preview", email: "preview@example.com", getIdToken: async () => "" };
 const auth = { currentUser: null, cbs: new Set() };
 export const getAuth = () => auth;
 export const connectAuthEmulator = () => {};
 export class GoogleAuthProvider { setCustomParameters() {} static credential() { return {}; } }
 export function onAuthStateChanged(a, cb) { a.cbs.add(cb); fixturesReady.then(() => setTimeout(() => cb(a.currentUser), 0)); return () => a.cbs.delete(cb); }
 async function setUser(u) { await wait(); auth.currentUser = u; for (const cb of auth.cbs) cb(u); }
-export const signInWithPopup = () => setUser({ uid: "p_you", displayName: "Joe Preview", email: "preview@example.com", getIdToken: async () => "" });
+export const signInWithPopup = () => setUser(YOU);
+// Revealed picks: readable once that gameweek's deadline has passed, like the real rules.
+export async function previewReadPick(k) {
+  const p = store.get("picks/" + k); if (!p) throw new Error("no pick");
+  const f = store.get("fixtures/" + p.g);
+  if (Date.now() < f.deadline.toMillis()) throw new Error("hidden");
+  return p.team;
+}
 export const signInWithRedirect = signInWithPopup;
 export const signInWithCredential = signInWithPopup;
 export const signOut = () => setUser(null);
