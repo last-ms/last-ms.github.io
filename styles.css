@@ -227,3 +227,19 @@ div.team { cursor: default; }
 .more-link a { display: inline-block; color: var(--ink); font-weight: 700; font-size: 17px; padding: 14px 24px; border-radius: 999px; background: var(--surface); text-decoration: none; }
 details.scores { margin-top: 18px; }
 details.scores summary { cursor: pointer; font-family: var(--display); font-weight: 700; font-size: 18px; padding: 12px 0; }
+
+/* Big moments: winning, a rollover, going out */
+.big-moment { text-align: center; }
+.big-moment h2 { font-size: clamp(36px, 9vw, 64px); }
+.big-moment .lead { margin-left: auto; margin-right: auto; }
+.big-moment .btn { display: inline-block; margin-top: 22px; text-decoration: none; }
+.big-moment .emoji { font-size: 56px; line-height: 1; margin-bottom: 10px; }
+.big-moment.won { background: var(--lime); color: var(--lime-ink); }
+.big-moment.won .lead { color: inherit; opacity: 0.9; }
+.big-moment.won .btn { background: #000; color: #fff; }
+.big-moment.rollover { background: var(--band); color: #000; }
+.big-moment.rollover .lead { color: #000; }
+.big-moment.rollover .btn { background: #000; color: #fff; }
+.big-moment.sorry h2 { color: var(--bad); }
+.menu-btn { padding: 9px 12px; }
+.confetti { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50; }
