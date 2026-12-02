@@ -164,7 +164,7 @@ async function syncAlive(C) {
 }
 
 /* ---------- Render ---------- */
-function route() { const h = (location.hash || "#week").slice(1); return ["week", "players", "rules", "admin"].includes(h) ? h : "week"; }
+function route() { const h = (location.hash || "#week").slice(1); return ["week", "players", "previous", "rules", "admin"].includes(h) ? h : "week"; }
 let lastC = null;
 let deadlineTimer = null;
 function scheduleDeadlineRender() {
@@ -178,7 +178,9 @@ function render() {
   const C = compute(); lastC = C;
   scheduleDeadlineRender();
   document.getElementById("nav-admin").hidden = !isOrganiser();
+  document.getElementById("menu-sign-out").hidden = !me();
   document.querySelectorAll("#nav a").forEach(a => a.setAttribute("aria-current", a.getAttribute("href") === "#" + route() ? "page" : "false"));
+  document.getElementById("menu-btn").classList.toggle("current", ["previous", "rules", "admin"].includes(route()));
   renderHero(C);
   renderBand(C);
   const main = document.getElementById("main");
@@ -189,6 +191,7 @@ function render() {
   if (r === "admin" && isOrganiser()) main.innerHTML = adminView(C);
   else if (r === "players") main.innerHTML = playersView(C);
   else if (r === "rules") main.innerHTML = rulesView(C);
+  else if (r === "previous") main.innerHTML = previousView(C);
   else main.innerHTML = weekView(C);
   fetchReveals();
   syncAlive(C);
@@ -338,11 +341,27 @@ function weekView(C) {
     </div>`;
     if (Object.keys(S.players).length) h += picksPanel(gw, C, false);
   }
-  if (C.liveGw && C.liveGw >= startGw()) {
+  // A gameweek still being played stays here; once every result is in it moves to Previous weeks.
+  if (inPlay(C)) {
     h += picksPanel(C.liveGw, C, true);
-    h += `<div class="card"><h2>Gameweek ${C.liveGw} results</h2>${fixturesList(C.liveGw, { pickable: false })}</div>`;
+    h += `<div class="card"><h2>Gameweek ${C.liveGw} scores</h2>${fixturesList(C.liveGw, { pickable: false })}</div>`;
   }
+  const done = finishedGws(C);
+  if (done.length) h += `<p class="more-link"><a href="#previous">See previous weeks (${done.length})</a></p>`;
   return h;
+}
+const inPlay = C => !!(C.liveGw && C.liveGw >= startGw() && fx(C.liveGw) && !fx(C.liveGw).matches.every(settled));
+/* Gameweeks of this game whose deadline has passed and whose results are all in, newest first. */
+function finishedGws(C) {
+  const out = [];
+  for (let gw = startGw(); gw <= (C.liveGw || 0); gw++) if (fx(gw) && fx(gw).matches.every(settled)) out.push(gw);
+  return out.reverse();
+}
+function previousView(C) {
+  const done = finishedGws(C);
+  if (!done.length) return `<div class="card"><h2>Previous weeks</h2><p class="lead">Finished gameweeks appear here once every result is in.${inPlay(C) ? ` Gameweek ${C.liveGw} is still being played: follow it on This week.` : ""}</p></div>`;
+  return done.map(gw => picksPanel(gw, C, true).replace(/<\/div>\s*$/, "") + `
+    <details class="scores"><summary>Gameweek ${gw} scores</summary>${fixturesList(gw, { pickable: false })}</details></div>`).join("");
 }
 
 function playersView(C) {
@@ -391,7 +410,7 @@ function rulesView() {
       <li>The last player standing wins.</li>
     </ol>
     <p class="lead" style="margin-top:20px">Kick-off times are UK time. Fixtures can move for TV, so check back before the deadline.</p>
-    ${me() ? `<div class="who-bar">Signed in as ${esc(S.user.email || S.user.displayName || "you")} <button class="linkbtn" id="sign-out" type="button">Sign out</button></div>` : `<div class="row">${signInButton("Sign in with Google")}</div>`}
+    ${me() ? `<div class="who-bar">Signed in as ${esc(S.user.email || S.user.displayName || "you")} <button class="linkbtn" data-action="sign-out" type="button">Sign out</button></div>` : `<div class="row">${signInButton("Sign in with Google")}</div>`}
   </div>`;
 }
 
@@ -474,7 +493,10 @@ async function setupGame() {
 
 document.addEventListener("click", async e => {
   if (e.target.closest("#sign-in")) { signIn(); return; }
-  if (e.target.closest("#sign-out")) { await signOut(auth); location.hash = "#week"; return; }
+  const menuBtn = e.target.closest("#menu-btn");
+  if (menuBtn) { setMenu(menuBtn.getAttribute("aria-expanded") !== "true"); return; }
+  if (!e.target.closest("#menu-list")) setMenu(false);
+  if (e.target.closest('[data-action="sign-out"]')) { setMenu(false); await signOut(auth); location.hash = "#week"; return; }
   if (e.target.closest("#setup")) { if (!S.busy) setupGame(); return; }
   const pick = e.target.closest("[data-pick]");
   if (pick && !pick.disabled) { S.sel = pick.dataset.pick; render(); return; }
@@ -565,7 +587,12 @@ document.addEventListener("submit", async e => {
   } catch (err) { writeErr(err); }
   S.busy = false; render();
 });
-window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+function setMenu(open) {
+  const btn = document.getElementById("menu-btn"), list = document.getElementById("menu-list");
+  btn.setAttribute("aria-expanded", String(open)); list.hidden = !open;
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") setMenu(false); });
+window.addEventListener("hashchange", () => { setMenu(false); render(); window.scrollTo(0, 0); });
 
 /* ---------- Boot ---------- */
 render();

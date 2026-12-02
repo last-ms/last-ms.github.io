@@ -29,8 +29,17 @@
     <nav class="nav" id="nav">
       <a href="#week">This week</a>
       <a href="#players">Players</a>
-      <a href="#rules">Rules</a>
-      <a href="#admin" id="nav-admin" hidden>Organiser</a>
+      <div class="menu">
+        <button type="button" class="menu-btn" id="menu-btn" aria-expanded="false" aria-controls="menu-list">Menu
+          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 4.5h14M2 9h14M2 13.5h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <div class="menu-list" id="menu-list" hidden>
+          <a href="#previous">Previous weeks</a>
+          <a href="#rules">Rules</a>
+          <a href="#admin" id="nav-admin" hidden>Organiser</a>
+          <button type="button" class="menu-item" data-action="sign-out" id="menu-sign-out" hidden>Sign out</button>
+        </div>
+      </div>
     </nav>
   </div>
 </header>
