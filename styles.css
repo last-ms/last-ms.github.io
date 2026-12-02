@@ -212,3 +212,18 @@ div.team { cursor: default; }
 .band .join-row input:focus { border-color: #000; }
 .band .join-row .btn { margin-top: 0; }
 .band :focus-visible { outline-color: #000; }
+
+/* Header menu: This week and Players stay visible; everything else sits behind Menu */
+.menu { position: relative; }
+.menu-btn { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--forest-ink); font-weight: 600; font-size: 15px; padding: 8px 14px; border-radius: 999px; }
+.menu-btn:hover, .menu-btn[aria-expanded="true"] { background: var(--hero-tint); }
+.menu-btn.current { background: var(--lime); color: var(--lime-ink); }
+.menu-list { position: absolute; right: 0; top: calc(100% + 10px); min-width: 220px; background: var(--surface); color: var(--ink); border-radius: 20px; padding: 8px; display: grid; gap: 2px; box-shadow: 0 16px 40px rgba(0,0,0,0.28); z-index: 20; }
+.menu-list a, .menu-list .menu-item { display: block; text-align: left; border: 0; background: transparent; color: var(--ink); text-decoration: none; font-family: var(--display); font-weight: 700; font-size: 18px; padding: 12px 14px; border-radius: 14px; width: 100%; }
+.menu-list a:hover, .menu-list .menu-item:hover { background: var(--soft); }
+.menu-list a[aria-current="page"] { background: var(--lime); color: var(--lime-ink); }
+.menu-list .menu-item { color: var(--bad); }
+.more-link { text-align: center; margin: 0; }
+.more-link a { display: inline-block; color: var(--ink); font-weight: 700; font-size: 17px; padding: 14px 24px; border-radius: 999px; background: var(--surface); text-decoration: none; }
+details.scores { margin-top: 18px; }
+details.scores summary { cursor: pointer; font-family: var(--display); font-weight: 700; font-size: 18px; padding: 12px 0; }
