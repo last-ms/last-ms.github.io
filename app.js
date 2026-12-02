@@ -23,7 +23,7 @@ const TEAMS = {
 const DEADLINE_MINS = 60;
 const S = {
   user: null, authReady: false, game: null, gameLoaded: false, fixtures: {}, players: {}, rounds: {},
-  mine: {}, rev: {}, loaded: { fixtures: false, players: false }, sel: null, busy: false, draft: {}, adminGw: null, nick: ""
+  mine: {}, rev: {}, loaded: { fixtures: false, players: false, rounds: false, mine: false }, sel: null, busy: false, draft: {}, adminGw: null, nick: ""
 };
 
 /* ---------- Firebase ---------- */
@@ -125,7 +125,15 @@ function compute() {
   for (let gw = 38; gw >= sg; gw--) { const dl = deadline(gw); if (dl && now >= dl.getTime()) { liveGw = gw; break; } }
   if (!winner && !pickGw && alive.size > 1 && liveGw === 38 && fx(38) && fx(38).matches.every(settled)) winner = "joint";
   const joinOpen = !!(deadline(sg) && now < deadline(sg).getTime());
-  return { alive, out, rollover, winner, pendingGw, pickGw, liveGw, joinOpen };
+  // The next gameweek opens for picks only once the one before it is finished, so nobody picks while they might still go out.
+  // Games moved to after the next deadline don't hold it up.
+  let pickOpen = !!pickGw, waitGw = null, waitLast = null;
+  if (pickGw && pickGw > sg && fx(pickGw - 1)) {
+    const dl = deadline(pickGw).getTime();
+    const blocking = fx(pickGw - 1).matches.filter(m => !settled(m) && Date.parse(m.ko) < dl).sort((a, b) => Date.parse(b.ko) - Date.parse(a.ko));
+    if (blocking.length) { pickOpen = false; waitGw = pickGw - 1; waitLast = blocking[0]; }
+  }
+  return { alive, out, rollover, winner, pendingGw, pickGw, pickOpen, waitGw, waitLast, liveGw, joinOpen };
 }
 function usedTeams(beforeGw) {
   const used = {};
@@ -182,6 +190,9 @@ function scheduleDeadlineRender() {
   clearTimeout(deadlineTimer);
   if (next && next.getTime() - now < 86400000) deadlineTimer = setTimeout(render, next.getTime() - now + 1500);
 }
+/* Everything the standings depend on has arrived. Until then nobody is shown as in, out or a winner,
+   and the organiser's page saves nothing, so a half-loaded page can't get it wrong. */
+const ready = () => !!(S.gameLoaded && S.loaded.fixtures && S.loaded.players && S.loaded.rounds && S.authReady && (!me() || S.loaded.mine));
 function render() {
   const C = compute(); lastC = C;
   scheduleDeadlineRender();
@@ -189,11 +200,11 @@ function render() {
   document.getElementById("menu-sign-out").hidden = !me();
   document.querySelectorAll("#nav a").forEach(a => a.setAttribute("aria-current", a.getAttribute("href") === "#" + route() ? "page" : "false"));
   document.getElementById("menu-btn").classList.toggle("current", ["previous", "rules", "admin"].includes(route()));
+  const main = document.getElementById("main");
+  if (db && !ready()) return;
   renderHero(C);
   renderBand(C);
-  const main = document.getElementById("main");
   if (!db) { main.innerHTML = `<div class="card"><h2>Almost ready</h2><p class="lead">This site isn't connected to its Firebase project yet. Add the project's settings to firebase-config.js, then reload.</p></div>`; return; }
-  if (!S.gameLoaded || !S.loaded.fixtures || !S.loaded.players) return;
   if (!S.game) { main.innerHTML = setupView(); return; }
   const r = route();
   if (r === "admin" && isOrganiser()) main.innerHTML = adminView(C);
@@ -216,7 +227,7 @@ function tick() {
 
 function myStatus(C) {
   if (!me() || !S.players[me()]) return "";
-  if (C.winner === me()) return `<span class="pill in">You won!</span>`;
+  if (C.winner && C.winner === me()) return `<span class="pill in">You won!</span>`;
   if (C.rollover) return `<span class="pill out">Rollover · GW${C.rollover}</span>`;
   if (C.out[me()]) return `<span class="pill out">You're out · GW${C.out[me()].gw}</span>`;
   return `<span class="pill in">You're still in</span>`;
@@ -238,7 +249,11 @@ function renderHero(C) {
     subEl.innerHTML = `<span class="hl">Everyone went out in Gameweek ${C.rollover}</span>`;
     row.innerHTML = ""; return;
   }
-  if (C.pickGw) {
+  if (C.pickGw && !C.pickOpen) {
+    t.textContent = "Picks open soon";
+    subEl.innerHTML = `<span class="hl">When Gameweek ${C.waitGw} finishes</span>`;
+    row.innerHTML = "";
+  } else if (C.pickGw) {
     const dl = deadline(C.pickGw);
     t.textContent = "Lock in by";
     subEl.innerHTML = `<span class="hl">${esc(fmtShort(dl))}</span>`;
@@ -331,19 +346,21 @@ function weekView(C) {
   h += endCards(C);
   if (me() && !S.players[me()] && !C.joinOpen) h += `<div class="card"><h2>Entries are closed</h2><p class="lead">This game started in Gameweek ${startGw()}. You can still follow along.</p></div>`;
   const player = me() && S.players[me()];
+  const beforePick = h.length;
   if (C.pickGw && !C.winner) {
     const gw = C.pickGw;
     const mine = S.mine[gw] || null;
     const revealed = revealedFor(gw);
     const isOut = player && C.out[me()];
     const stillListed = ((S.game && S.game.alive) || []).includes(me());
-    const canPick = player && !isOut && stillListed && !revealed;
+    const canPick = player && !isOut && stillListed && !revealed && C.pickOpen;
     if (S.sel == null || !canPick) S.sel = mine;
     const used = usedTeams(gw);
     let lead;
     if (!player) lead = "Here are this week's fixtures.";
     else if (isOut) lead = "Here are this week's fixtures.";
     else if (revealed) lead = mine ? `Your pick is locked: ${tname(mine)}.` : "Picks are locked for this gameweek.";
+    else if (!C.pickOpen) lead = `Picks open once every Gameweek ${C.waitGw} result is in. The last game is ${tname(C.waitLast.h)} v ${tname(C.waitLast.a)}, ${fmtShort(new Date(C.waitLast.ko))}.`;
     else lead = mine ? `You've picked ${tname(mine)}. You can change it as often as you like until the deadline.` : "Tap the team you think will win. Teams you've already used are crossed out.";
     const count = Object.keys(used).length + (mine && !used[mine] ? 1 : 0);
     h += `<div class="card"><div class="head-row"><div>${player ? `<div class="chips" style="margin-bottom:18px">${myStatus(C)}<span class="pill neutral">${count} of 20 teams used</span></div>` : ""}<h2>Gameweek ${gw} fixtures</h2><p class="lead">${esc(lead)}</p></div></div>
@@ -351,13 +368,17 @@ function weekView(C) {
       ${canPick ? `<div class="pickbar"><div class="pickbar-in"><div>${S.sel ? `Your pick<br><strong>${esc(tname(S.sel))}</strong>` : "No team selected yet"}</div>
         <button class="btn" id="lock" ${!S.sel || S.sel === mine || S.busy ? "disabled" : ""}>${S.busy ? "Saving…" : S.sel && S.sel === mine ? "Pick saved" : mine ? "Change pick" : "Lock in pick"}</button></div></div>` : ""}
     </div>`;
-    if (Object.keys(S.players).length) h += picksPanel(gw, C, false);
+    if (Object.keys(S.players).length && C.pickOpen) h += picksPanel(gw, C, false);
   }
+  const pickPart = h.slice(beforePick); h = h.slice(0, beforePick);
   // A gameweek still being played stays here; once every result is in it moves to Previous weeks.
+  // While the next gameweek is waiting to open, the gameweek being played comes first.
+  if (C.pickOpen) h += pickPart;
   if (inPlay(C)) {
     h += picksPanel(C.liveGw, C, true);
     h += `<div class="card"><h2>Gameweek ${C.liveGw} scores</h2>${fixturesList(C.liveGw, { pickable: false })}</div>`;
   }
+  if (!C.pickOpen) h += pickPart;
   const done = finishedGws(C);
   if (done.length) h += `<p class="more-link"><a href="#previous">See previous weeks (${done.length})</a></p>`;
   return h;
@@ -387,7 +408,7 @@ function outReason(o) {
 let celebrated = false;
 function endCards(C) {
   const gwsPlayed = C.winner && C.winner !== "joint" ? Object.keys(S.players).reduce((n, u) => Math.max(n, C.out[u] ? C.out[u].gw : 0), 0) - startGw() + 1 : 0;
-  if (C.winner === me()) {
+  if (C.winner && C.winner === me()) {
     if (!celebrated) { celebrated = true; setTimeout(confetti, 300); }
     return `<div class="card big-moment won"><div class="emoji" aria-hidden="true">🏆</div><h2>You won!</h2>
       <p class="lead">You're the last one standing${gwsPlayed > 0 ? ` after ${gwsPlayed} gameweek${gwsPlayed === 1 ? "" : "s"}` : ""}. Time to collect the pot.</p>
@@ -467,7 +488,7 @@ function rulesView() {
       <li>Every gameweek, pick one Premier League team to win.</li>
       <li>If your team wins, you're through to the next gameweek. A draw or a defeat knocks you out.</li>
       <li>You can only use each team once. Once you've picked a team, it's crossed out for the rest of the game.</li>
-      <li>Picks close ${DEADLINE_MINS} minutes before the first kick-off of the gameweek. No pick means you're out.</li>
+      <li>Picks for a gameweek open once every result from the gameweek before is in, and close ${DEADLINE_MINS} minutes before its first kick-off. No pick means you're out.</li>
       <li>You can change your pick as often as you like until the deadline. Nobody can see anyone's team, not even the organiser, until then. At the deadline, picks are locked and everyone's team is shown.</li>
       <li>If your team's match is postponed, you go through.</li>
       <li>If everyone still in goes out in the same week, it's a rollover: there's no winner, the pot rolls over, and everyone pays again to join the next game.</li>
@@ -671,14 +692,14 @@ if (db) {
     S.fixtures = f; S.loaded.fixtures = true; render();
   }, fail("fixtures"));
   onSnapshot(collection(db, "players"), s => { const p = {}; s.docs.forEach(d => p[d.id] = d.data()); S.players = p; S.loaded.players = true; render(); }, fail("players"));
-  onSnapshot(collection(db, "rounds"), s => { const r = {}; s.docs.forEach(d => { const n = +d.id.slice(2); r[n] = d.data(); }); S.rounds = r; render(); }, fail("rounds"));
+  onSnapshot(collection(db, "rounds"), s => { const r = {}; s.docs.forEach(d => { const n = +d.id.slice(2); r[n] = d.data(); }); S.rounds = r; S.loaded.rounds = true; render(); }, fail("rounds"));
   let unsubMine = null;
   onAuthStateChanged(auth, u => {
-    S.user = u; S.authReady = true; S.mine = {}; S.rev = {};
+    S.user = u; S.authReady = true; S.mine = {}; S.rev = {}; S.loaded.mine = !u;
     if (u && !S.nick) S.nick = (u.displayName || "").split(" ")[0] || "";
     if (unsubMine) { unsubMine(); unsubMine = null; }
     if (u) unsubMine = onSnapshot(query(collection(db, "picks"), where("uid", "==", u.uid)), s => {
-      const m = {}; s.docs.forEach(d => { const v = d.data(); m[+String(v.g).slice(2)] = v.team; }); S.mine = m; render();
+      const m = {}; s.docs.forEach(d => { const v = d.data(); m[+String(v.g).slice(2)] = v.team; }); S.mine = m; S.loaded.mine = true; render();
     }, fail("my picks"));
     render();
   });
