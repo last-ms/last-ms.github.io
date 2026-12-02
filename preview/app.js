@@ -98,7 +98,8 @@ function pickOf(uid, gw) {
 function compute() {
   const now = Date.now();
   let alive = new Set(Object.keys(S.players));
-  const out = {}, rollovers = [], used = {};
+  const out = {}, used = {};
+  let rollover = null;
   let winner = null, pendingGw = null;
   const sg = startGw();
   for (let gw = sg; gw <= 38; gw++) {
@@ -114,18 +115,19 @@ function compute() {
     if (!f.matches.every(settled) || missing) { pendingGw = gw; break; }
     for (const uid of alive) { const t = pickOf(uid, gw); if (t) (used[uid] = used[uid] || {})[t] = gw; }
     const survivors = [...alive].filter(uid => res[uid] === "W" || res[uid] === "P");
-    if (survivors.length === 0 && alive.size > 0) { rollovers.push(gw); continue; }
     for (const uid of alive) if (!survivors.includes(uid)) out[uid] = { gw, team: pickOf(uid, gw) || null, res: res[uid] };
+    // Everyone still in went out together: a rollover. The game ends with no winner and the pot rolls over.
+    if (survivors.length === 0 && alive.size > 0) { rollover = gw; alive = new Set(); break; }
     alive = new Set(survivors);
     if (alive.size === 1 && Object.keys(S.players).length > 1) { winner = [...alive][0]; break; }
   }
   let pickGw = null;
-  if (!winner) for (let gw = sg; gw <= 38; gw++) { const dl = deadline(gw); if (dl && now < dl.getTime()) { pickGw = gw; break; } }
+  if (!winner && !rollover) for (let gw = sg; gw <= 38; gw++) { const dl = deadline(gw); if (dl && now < dl.getTime()) { pickGw = gw; break; } }
   let liveGw = null;
   for (let gw = 38; gw >= sg; gw--) { const dl = deadline(gw); if (dl && now >= dl.getTime()) { liveGw = gw; break; } }
   if (!winner && !pickGw && alive.size > 1 && liveGw === 38 && fx(38) && fx(38).matches.every(settled)) winner = "joint";
   const joinOpen = !!(deadline(sg) && now < deadline(sg).getTime());
-  return { alive, out, rollovers, winner, pendingGw, pickGw, liveGw, joinOpen };
+  return { alive, out, rollover, winner, pendingGw, pickGw, liveGw, joinOpen };
 }
 function usedTeams(beforeGw) {
   const used = {};
@@ -209,6 +211,7 @@ function tick() {
 function myStatus(C) {
   if (!me() || !S.players[me()]) return "";
   if (C.winner === me()) return `<span class="pill in">You won!</span>`;
+  if (C.rollover) return `<span class="pill out">Rollover · GW${C.rollover}</span>`;
   if (C.out[me()]) return `<span class="pill out">You're out · GW${C.out[me()].gw}</span>`;
   return `<span class="pill in">You're still in</span>`;
 }
@@ -221,7 +224,12 @@ function renderHero(C) {
   eb.textContent = `${np} ${np === 1 ? "player" : "players"} · ${C.alive.size} still in`;
   if (C.winner) {
     t.textContent = C.winner === "joint" ? "Joint winners" : `${nameOf(C.winner)} wins`;
-    subEl.textContent = C.winner === "joint" ? "The season ran out with more than one player standing." : "The last one standing. Game over.";
+    subEl.innerHTML = `<span class="hl">${C.winner === "joint" ? "Season over" : "Last one standing"}</span>`;
+    row.innerHTML = ""; return;
+  }
+  if (C.rollover) {
+    t.textContent = "Rollover";
+    subEl.innerHTML = `<span class="hl">Everyone went out in Gameweek ${C.rollover}</span>`;
     row.innerHTML = ""; return;
   }
   if (C.pickGw) {
@@ -230,7 +238,7 @@ function renderHero(C) {
     subEl.innerHTML = `<span class="hl">${esc(fmtShort(dl))}</span>`;
     row.innerHTML = countdownHTML(dl);
     tick();
-  } else { t.textContent = "Season over"; subEl.textContent = "No more gameweeks to play."; row.innerHTML = ""; }
+  } else { t.textContent = "Season over"; subEl.textContent = "No more gameweeks"; row.innerHTML = ""; }
 }
 
 const G_ICON = `<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
@@ -302,7 +310,6 @@ function picksPanel(gw, C, live) {
       if (live) status = ["L", "D", "N", "X"].includes(r) ? "out" : (r === "W" || r === "P") ? "through" : "";
     } else if (sub(uid, gw)) right = shown ? `<span class="pill wait">Loading…</span>` : `<span class="pill in">Picked</span>`;
     else { right = shown ? `<span class="pill out">No pick</span>` : `<span class="pill neutral">Waiting</span>`; if (live && shown && team === null) status = "out"; }
-    if (status === "out" && C.rollovers.includes(gw)) status = "through";
     const badge = status === "out" ? `<span class="badge-out">Out</span>` : status === "through" ? `<span class="badge-through">Through</span>` : "";
     return { status, html: `<div class="prow${status === "out" ? " knocked" : ""}"><div class="who">${badge}${esc(nameOf(uid))}${uid === me() ? " <small>You</small>" : ""}</div>${right}</div>` };
   }).sort((a, b) => (a.status === "out") - (b.status === "out")).map(x => x.html).join("");
@@ -315,9 +322,8 @@ function picksPanel(gw, C, live) {
 
 function weekView(C) {
   let h = "";
-  if (C.winner) h += `<div class="card winner"><h2>${C.winner === "joint" ? "Joint winners" : esc(nameOf(C.winner)) + " is the last one standing"}</h2><p class="lead" style="color:inherit">Thanks for playing.</p></div>`;
+  h += endCards(C);
   if (me() && !S.players[me()] && !C.joinOpen) h += `<div class="card"><h2>Entries are closed</h2><p class="lead">This game started in Gameweek ${startGw()}. You can still follow along.</p></div>`;
-  if (C.rollovers.length) h += `<div class="notice good">Everyone still in was knocked out in GW${C.rollovers.join(", GW")}, so they all stay in.</div>`;
   const player = me() && S.players[me()];
   if (C.pickGw && !C.winner) {
     const gw = C.pickGw;
@@ -330,7 +336,7 @@ function weekView(C) {
     const used = usedTeams(gw);
     let lead;
     if (!player) lead = "Here are this week's fixtures.";
-    else if (isOut) lead = "You're out of this game, but you can still follow the fixtures.";
+    else if (isOut) lead = "Here are this week's fixtures.";
     else if (revealed) lead = mine ? `Your pick is locked: ${tname(mine)}.` : "Picks are locked for this gameweek.";
     else lead = mine ? `You've picked ${tname(mine)}. You can change it as often as you like until the deadline.` : "Tap the team you think will win. Teams you've already used are crossed out.";
     const count = Object.keys(used).length + (mine && !used[mine] ? 1 : 0);
@@ -362,6 +368,58 @@ function previousView(C) {
   if (!done.length) return `<div class="card"><h2>Previous weeks</h2><p class="lead">Finished gameweeks appear here once every result is in.${inPlay(C) ? ` Gameweek ${C.liveGw} is still being played: follow it on This week.` : ""}</p></div>`;
   return done.map(gw => picksPanel(gw, C, true).replace(/<\/div>\s*$/, "") + `
     <details class="scores"><summary>Gameweek ${gw} scores</summary>${fixturesList(gw, { pickable: false })}</details></div>`).join("");
+}
+
+/* What knocked a player out, in words: "Man United lost 0–1 in Gameweek 12". */
+function outReason(o) {
+  if (!o.team) return `You didn't make a pick in Gameweek ${o.gw}`;
+  if (o.res === "X") return `You'd already used ${tname(o.team)} before Gameweek ${o.gw}`;
+  const m = matchFor(o.gw, o.team), score = m && num(m.hs) ? ` ${m.hs}–${m.as}` : "";
+  return `${tname(o.team)} ${o.res === "D" ? "drew" : "lost"}${score} in Gameweek ${o.gw}`;
+}
+/* The big moments at the top of This week: a win, a rollover, or going out. */
+let celebrated = false;
+function endCards(C) {
+  const gwsPlayed = C.winner && C.winner !== "joint" ? Object.keys(S.players).reduce((n, u) => Math.max(n, C.out[u] ? C.out[u].gw : 0), 0) - startGw() + 1 : 0;
+  if (C.winner === me()) {
+    if (!celebrated) { celebrated = true; setTimeout(confetti, 300); }
+    return `<div class="card big-moment won"><div class="emoji" aria-hidden="true">🏆</div><h2>You won!</h2>
+      <p class="lead">You're the last one standing${gwsPlayed > 0 ? ` after ${gwsPlayed} gameweek${gwsPlayed === 1 ? "" : "s"}` : ""}. Time to collect the pot.</p>
+      <button class="btn" type="button" data-action="confetti">Celebrate again</button></div>`;
+  }
+  if (C.winner === "joint") return `<div class="card big-moment"><h2>Joint winners</h2><p class="lead">The season ran out with more than one player standing. The organiser will sort out the pot.</p></div>`;
+  if (C.winner) return `<div class="card big-moment"><h2>${esc(nameOf(C.winner))} is the last one standing</h2><p class="lead">Congratulations to ${esc(nameOf(C.winner))}. The organiser will start the next game soon.</p></div>`;
+  if (C.rollover) return `<div class="card big-moment rollover"><div class="emoji" aria-hidden="true">🔄</div><h2>It's a rollover</h2>
+      <p class="lead">Everyone still in went out in Gameweek ${C.rollover}, so there's no winner this time and the pot rolls over to the next game.</p>
+      <p class="lead"><b>Pay again to join the next game.</b> ${isOrganiser() ? "Start it when you're ready, and everyone can join again." : "The organiser will open entries soon."}</p>
+      ${isOrganiser() ? `<a class="btn" href="#admin">Start the next game</a>` : ""}</div>`;
+  const o = me() && C.out[me()];
+  if (o) return `<div class="card big-moment sorry"><h2>Better luck next time</h2>
+      <p class="lead">${esc(outReason(o))}, so you're out of this game. You can still follow how everyone else gets on.</p></div>`;
+  return "";
+}
+/* A short burst of confetti. Skipped for people who prefer reduced motion. */
+function confetti() {
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const c = document.createElement("canvas"); c.className = "confetti"; document.body.appendChild(c);
+  const ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1;
+  const size = () => { c.width = innerWidth * dpr; c.height = innerHeight * dpr; };
+  size(); addEventListener("resize", size);
+  const colours = ["#0070E0", "#60CDFF", "#FFD43B", "#FFFFFF", "#80C8F8", "#000000"];
+  const bits = Array.from({ length: 160 }, () => ({
+    x: Math.random() * innerWidth, y: -20 - Math.random() * innerHeight * 0.6, w: 6 + Math.random() * 6, h: 8 + Math.random() * 8,
+    vx: -2 + Math.random() * 4, vy: 2 + Math.random() * 3.5, r: Math.random() * Math.PI, vr: -0.2 + Math.random() * 0.4, col: colours[Math.floor(Math.random() * colours.length)]
+  }));
+  const start = performance.now();
+  (function frame(t) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, innerWidth, innerHeight);
+    for (const b of bits) {
+      b.x += b.vx; b.y += b.vy; b.vy += 0.03; b.r += b.vr;
+      ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.r); ctx.fillStyle = b.col; ctx.strokeStyle = "rgba(0,0,0,0.15)";
+      ctx.fillRect(-b.w / 2, -b.h / 2, b.w, b.h); ctx.restore();
+    }
+    if (t - start < 4500) requestAnimationFrame(frame); else { removeEventListener("resize", size); c.remove(); }
+  })(start);
 }
 
 function playersView(C) {
@@ -406,7 +464,7 @@ function rulesView() {
       <li>Picks close ${DEADLINE_MINS} minutes before the first kick-off of the gameweek. No pick means you're out.</li>
       <li>You can change your pick as often as you like until the deadline. Nobody can see anyone's team, not even the organiser, until then. At the deadline, picks are locked and everyone's team is shown.</li>
       <li>If your team's match is postponed, you go through.</li>
-      <li>If everyone still in is knocked out in the same week, they all stay in.</li>
+      <li>If everyone still in goes out in the same week, it's a rollover: there's no winner, the pot rolls over, and everyone pays again to join the next game.</li>
       <li>The last player standing wins.</li>
     </ol>
     <p class="lead" style="margin-top:20px">Kick-off times are UK time. Fixtures can move for TV, so check back before the deadline.</p>
@@ -493,6 +551,7 @@ async function setupGame() {
 
 document.addEventListener("click", async e => {
   if (e.target.closest("#sign-in")) { signIn(); return; }
+  if (e.target.closest('[data-action="confetti"]')) { confetti(); return; }
   const menuBtn = e.target.closest("#menu-btn");
   if (menuBtn) { setMenu(menuBtn.getAttribute("aria-expanded") !== "true"); return; }
   if (!e.target.closest("#menu-list")) setMenu(false);

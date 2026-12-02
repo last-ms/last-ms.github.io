@@ -18,7 +18,7 @@ const clone = v => (v instanceof Timestamp ? v : Array.isArray(v) ? v.map(clone)
 
 /* ---------- Made-up game ---------- */
 // ?as=new (default): signed out, game not started. ?as=in / ?as=out: you've played a week and survived / been knocked out.
-const SCENARIO = ["in", "out"].includes(new URLSearchParams(location.search).get("as")) ? new URLSearchParams(location.search).get("as") : "new";
+const SCENARIO = ["in", "out", "won", "rollover"].includes(new URLSearchParams(location.search).get("as")) ? new URLSearchParams(location.search).get("as") : "new";
 const DEADLINE_MINS = 60;
 const fixturesReady = fetch("fixtures.json").then(r => r.json()).then(data => {
   const now = Date.now();
@@ -38,13 +38,20 @@ const fixturesReady = fetch("fixtures.json").then(r => r.json()).then(data => {
     const prev = start - 1, f = store.get("fixtures/gw" + prev);
     const scores = { ARS: [2, 1], BHA: [2, 2], CRY: [3, 1], EVE: [0, 2], FUL: [1, 1], IPS: [1, 1], LEE: [2, 0], MUN: [0, 1], NFO: [0, 3], SUN: [1, 0] };
     f.matches = f.matches.map((m, i) => { const sc = scores[m.h] || [i % 3, (i + 1) % 2]; return { ...m, hs: sc[0], as: sc[1] }; });
-    const picks = { p_dave: "ARS", p_sarah: "LIV", p_tom: "MUN", p_priya: "BHA", p_you: SCENARIO === "out" ? "MUN" : "CHE" };
+    // Made-up scores: ARS 2-1 win, CHE 3-0 win, LIV 2-0 win; BHA, FUL, IPS draws; MUN, EVE lose.
+    const picks = {
+      in: { p_dave: "ARS", p_sarah: "LIV", p_tom: "MUN", p_priya: "BHA", p_you: "CHE" },
+      out: { p_dave: "ARS", p_sarah: "LIV", p_tom: "MUN", p_priya: "BHA", p_you: "MUN" },
+      won: { p_dave: "MUN", p_sarah: "BHA", p_tom: "FUL", p_priya: "IPS", p_you: "CHE" },
+      rollover: { p_dave: "MUN", p_sarah: "BHA", p_tom: "FUL", p_priya: "IPS", p_you: "EVE" }
+    }[SCENARIO];
     const submitted = {};
     for (const [uid, team] of Object.entries(picks)) { store.set(`picks/gw${prev}_${uid}`, { uid, g: "gw" + prev, team }); submitted[uid] = true; }
     store.set("players/p_you", { nick: "Joe", joinedAt: Timestamp.now() });
     store.set("rounds/gw" + prev, { submitted });
     store.set("rounds/gw" + start, { submitted: { p_dave: true } });
-    store.set("game/main", { organiser: "p_dave", startGw: prev, alive: SCENARIO === "out" ? ["p_dave", "p_sarah"] : ["p_dave", "p_sarah", "p_you"], season: data.season });
+    const alive = { in: ["p_dave", "p_sarah", "p_you"], out: ["p_dave", "p_sarah"], won: ["p_you"], rollover: [] }[SCENARIO];
+    store.set("game/main", { organiser: "p_dave", startGw: prev, alive, season: data.season });
     auth.currentUser = YOU;
   }
   notify();

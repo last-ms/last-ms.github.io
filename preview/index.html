@@ -15,7 +15,7 @@
 </head>
 <body>
 <div class="preview-strip">Preview with made-up players and results. Nothing is saved.
-  <span>See it as: <a href="./?as=new" data-as="new">New player</a> · <a href="./?as=in" data-as="in">Still in</a> · <a href="./?as=out" data-as="out">Knocked out</a></span></div>
+  <span>See it as: <a href="./?as=new" data-as="new">New player</a> · <a href="./?as=in" data-as="in">Still in</a> · <a href="./?as=out" data-as="out">Knocked out</a> · <a href="./?as=won" data-as="won">Winner</a> · <a href="./?as=rollover" data-as="rollover">Rollover</a></span></div>
 <style>
 .preview-strip { background: #FFD43B; color: #000; text-align: center; font: 600 14px/1.5 Inter, system-ui, sans-serif; padding: 8px max(16px, env(safe-area-inset-left, 0px)); }
 .preview-strip span { display: block; }
@@ -30,8 +30,8 @@
       <a href="#week">This week</a>
       <a href="#players">Players</a>
       <div class="menu">
-        <button type="button" class="menu-btn" id="menu-btn" aria-expanded="false" aria-controls="menu-list">Menu
-          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 4.5h14M2 9h14M2 13.5h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <button type="button" class="menu-btn" id="menu-btn" aria-expanded="false" aria-controls="menu-list" aria-label="Menu">
+          <svg width="22" height="22" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 4.5h14M2 9h14M2 13.5h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         </button>
         <div class="menu-list" id="menu-list" hidden>
           <a href="#previous">Previous weeks</a>
