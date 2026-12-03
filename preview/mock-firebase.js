@@ -36,18 +36,25 @@ const fixturesReady = fetch("fixtures.json").then(r => r.json()).then(data => {
   } else {
     // A game that started the gameweek before, with made-up results already in.
     const prev = start - 1, f = store.get("fixtures/gw" + prev);
-    const scores = { ARS: [2, 1], BHA: [2, 2], CRY: [3, 1], EVE: [0, 2], FUL: [1, 1], IPS: [1, 1], LEE: [2, 0], MUN: [0, 1], NFO: [0, 3], SUN: [1, 0] };
-    f.matches = f.matches.map((m, i) => { const sc = scores[m.h] || [i % 3, (i + 1) % 2]; return { ...m, hs: sc[0], as: sc[1] }; });
-    // "Week in play": Sunderland v Spurs hasn't finished, so the next gameweek can't open yet.
-    if (SCENARIO === "playing") f.matches = f.matches.map(m => m.h === "SUN" ? { h: m.h, a: m.a, ko: m.ko, id: m.id } : m);
-    // Made-up scores: ARS 2-1 win, CHE 3-0 win, LIV 2-0 win; BHA, FUL, IPS draws; MUN, EVE lose.
-    const picks = {
-      in: { p_dave: "ARS", p_sarah: "LIV", p_tom: "MUN", p_priya: "BHA", p_you: "CHE" },
-      out: { p_dave: "ARS", p_sarah: "LIV", p_tom: "MUN", p_priya: "BHA", p_you: "MUN" },
-      won: { p_dave: "MUN", p_sarah: "BHA", p_tom: "FUL", p_priya: "IPS", p_you: "CHE" },
-      rollover: { p_dave: "MUN", p_sarah: "BHA", p_tom: "FUL", p_priya: "IPS", p_you: "EVE" },
-      playing: { p_dave: "ARS", p_sarah: "LIV", p_tom: "MUN", p_priya: "BHA", p_you: "CHE" }
+    // Made-up results that work for whichever gameweek this lands on: each player picks the home
+    // team of a different match, and that match's score gives the result the scenario needs.
+    const want = {
+      in:       { p_dave: "W", p_sarah: "W", p_tom: "L", p_priya: "D", p_you: "W" },
+      out:      { p_dave: "W", p_sarah: "W", p_tom: "L", p_priya: "D", p_you: "L" },
+      won:      { p_dave: "L", p_sarah: "D", p_tom: "L", p_priya: "D", p_you: "W" },
+      rollover: { p_dave: "L", p_sarah: "D", p_tom: "L", p_priya: "D", p_you: "L" },
+      playing:  { p_dave: "W", p_sarah: "W", p_tom: "L", p_priya: "D", p_you: "W" }
     }[SCENARIO];
+    const SCORE = { W: [2, 0], D: [1, 1], L: [0, 1] };
+    const matches = [...f.matches].sort((x, y) => Date.parse(x.ko) - Date.parse(y.ko));
+    const picks = {}, result = {};
+    Object.keys(want).forEach((uid, i) => { picks[uid] = matches[i].h; result[matches[i].h] = want[uid]; });
+    f.matches = f.matches.map((m, i) => {
+      // "Week in play": the last game of the week hasn't finished, so the next gameweek can't open yet.
+      if (SCENARIO === "playing" && m === matches[matches.length - 1]) return { h: m.h, a: m.a, ko: m.ko, id: m.id };
+      const sc = SCORE[result[m.h]] || [(i + 1) % 3, i % 2];
+      return { ...m, hs: sc[0], as: sc[1] };
+    });
     const submitted = {};
     for (const [uid, team] of Object.entries(picks)) { store.set(`picks/gw${prev}_${uid}`, { uid, g: "gw" + prev, team }); submitted[uid] = true; }
     store.set("players/p_you", { nick: "Joe", joinedAt: Timestamp.now() });
