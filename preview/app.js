@@ -1,17 +1,17 @@
 // PREVIEW BUILD: uses mock-firebase.js with made-up players; nothing is saved.
 // Last Man Standing — Premier League. Static site backed by Firebase (Google sign-in + Firestore).
 // Security lives in firestore.rules; this file is the interface.
-import { initializeApp } from "./mock-firebase.js";
+import { initializeApp } from "./mock-firebase.js?v=3f38b2e6e9";
 import {
   getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, signOut,
   connectAuthEmulator, signInWithCredential
-} from "./mock-firebase.js";
+} from "./mock-firebase.js?v=3f38b2e6e9";
 import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, setDoc, updateDoc,
   writeBatch, arrayUnion, arrayRemove, serverTimestamp, Timestamp, query, where
-} from "./mock-firebase.js";
-import { previewReadPick } from "./mock-firebase.js";
-import { firebaseConfig } from "./firebase-config.js";
+} from "./mock-firebase.js?v=3f38b2e6e9";
+import { previewReadPick } from "./mock-firebase.js?v=3f38b2e6e9";
+import { firebaseConfig } from "./firebase-config.js?v=a4be7e9ef1";
 
 const TEAMS = {
   ARS: ["Arsenal", "#EF0107", "#fff"], AVL: ["Aston Villa", "#670E36", "#95BFE5"], BOU: ["Bournemouth", "#DA291C", "#000"],

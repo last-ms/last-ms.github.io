@@ -9,7 +9,7 @@ import {
   getFirestore, connectFirestoreEmulator, doc, collection, onSnapshot, setDoc, updateDoc,
   writeBatch, arrayUnion, arrayRemove, serverTimestamp, Timestamp, query, where
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js";
+import { firebaseConfig } from "./firebase-config.js?v=a4be7e9ef1";
 
 const TEAMS = {
   ARS: ["Arsenal", "#EF0107", "#fff"], AVL: ["Aston Villa", "#670E36", "#95BFE5"], BOU: ["Bournemouth", "#DA291C", "#000"],
